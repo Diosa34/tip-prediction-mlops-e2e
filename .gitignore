@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+.venv/
+artifacts/
+*.onnx
+*.joblib
+htmlcov/
+.DS_Store
