@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from typing import Any, Dict
 
 import joblib
 import numpy as np
@@ -26,6 +27,18 @@ FEATURES = ["total_bill", "sex", "smoker", "day", "time", "size"]
 TARGET = "tip"
 
 
+def normalize_record(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "total_bill": np.float32(payload["total_bill"]),
+        "sex": str(payload["sex"]),
+        "smoker": str(payload["smoker"]),
+        "day": str(payload["day"]),
+        "time": str(payload["time"]),
+        "size": np.int64(payload["size"]),
+        "tip": np.float32(payload["tip"]),
+    }
+
+
 def consume_all_records(max_empty_polls: int = 3) -> pd.DataFrame:
     consumer = Consumer(
         {
@@ -33,6 +46,7 @@ def consume_all_records(max_empty_polls: int = 3) -> pd.DataFrame:
             "group.id": GROUP_ID,
             "auto.offset.reset": "earliest",
             "enable.auto.commit": False,
+            "enable.auto.offset.store": False,
         }
     )
     consumer.subscribe([TOPIC])
@@ -50,8 +64,13 @@ def consume_all_records(max_empty_polls: int = 3) -> pd.DataFrame:
                 continue
             if msg.error():
                 raise RuntimeError(msg.error())
+            # Process one Kafka message at a time and commit offset only
+            # after successful parsing/validation of that message.
             payload = json.loads(msg.value().decode("utf-8"))
-            records.append(payload)
+            normalized = normalize_record(payload)
+            records.append(normalized)
+            consumer.store_offsets(msg)
+            consumer.commit(asynchronous=False)
             empty_polls = 0
     finally:
         consumer.close()
@@ -97,9 +116,6 @@ def main():
     df = consume_all_records()
     if df.empty:
         raise RuntimeError("No records were consumed from Kafka.")
-
-    df["total_bill"] = df["total_bill"].astype(np.float32)
-    df["size"] = df["size"].astype(np.int64)
 
     X = df[FEATURES]
     y = df[TARGET].astype(np.float32)

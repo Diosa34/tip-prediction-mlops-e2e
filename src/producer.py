@@ -1,8 +1,7 @@
 import json
 import os
-from io import StringIO
+import csv
 
-import pandas as pd
 import requests
 from confluent_kafka import Producer
 
@@ -17,19 +16,34 @@ def delivery_report(err, msg):
 
 
 def main():
-    response = requests.get(DATA_URL, timeout=30)
+    response = requests.get(DATA_URL, timeout=30, stream=True)
     response.raise_for_status()
+    producer = Producer(
+        {
+            "bootstrap.servers": BOOTSTRAP_SERVERS,
+            "enable.idempotence": True,
+            "acks": "all",
+            "max.in.flight.requests.per.connection": 1,
+            "retries": 1000000,
+        }
+    )
 
-    df = pd.read_csv(StringIO(response.text))
-    producer = Producer({"bootstrap.servers": BOOTSTRAP_SERVERS})
+    sent_records = 0
+    lines = response.iter_lines(decode_unicode=True)
+    reader = csv.DictReader(line for line in lines if line)
 
-    for _, row in df.iterrows():
-        payload = row.to_dict()
-        producer.produce(TOPIC, value=json.dumps(payload), callback=delivery_report)
+    for row_number, row in enumerate(reader, start=1):
+        producer.produce(
+            TOPIC,
+            key=str(row_number),
+            value=json.dumps(row),
+            callback=delivery_report,
+        )
         producer.poll(0)
+        sent_records += 1
 
     producer.flush()
-    print(f"Sent {len(df)} records to topic '{TOPIC}'")
+    print(f"Sent {sent_records} records to topic '{TOPIC}'")
 
 
 if __name__ == "__main__":
